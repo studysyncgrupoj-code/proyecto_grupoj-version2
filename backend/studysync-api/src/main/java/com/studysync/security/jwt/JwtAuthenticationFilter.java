@@ -1,36 +1,37 @@
+
 package com.studysync.security.jwt;
 
-import java.io.IOException;
-import java.util.UUID;
+import com.studysync.model.User;
+import com.studysync.repository.UserRepository;
 
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.stereotype.Component;
-import org.springframework.web.filter.OncePerRequestFilter;
-
-import com.studysync.model.auth.AuthAccount;
-import com.studysync.repository.auth.AuthAccountRepository;
-
+import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
-    private final AuthAccountRepository accountRepository;
+    private final UserRepository userRepository;
 
     public JwtAuthenticationFilter(
             JwtService jwtService,
-            AuthAccountRepository accountRepository
+            UserRepository userRepository
     ) {
         this.jwtService = jwtService;
-        this.accountRepository = accountRepository;
+        this.userRepository = userRepository;
     }
 
     @Override
@@ -40,42 +41,49 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             FilterChain filterChain
     ) throws ServletException, IOException {
 
-        String header = request.getHeader("Authorization");
+        String authorization = request.getHeader("Authorization");
 
-        if (header != null
-                && header.startsWith("Bearer ")
-                && SecurityContextHolder.getContext()
-                        .getAuthentication() == null) {
+        if (authorization != null &&
+                authorization.startsWith("Bearer ") &&
+                SecurityContextHolder.getContext().getAuthentication() == null) {
 
-            String token = header.substring(7);
+            String token = authorization.substring(7);
 
-            UUID accountId = jwtService.validateToken(token);
+            try {
+                Long userId = jwtService.getUserId(token);
 
-            if (accountId != null) {
+                Optional<User> userOptional =
+                        userRepository.findById(userId);
 
-                AuthAccount account =
-                        accountRepository.findById(accountId)
-                                .orElse(null);
+                if (userOptional.isPresent()) {
+                    User user = userOptional.get();
 
-                if (account != null
-                        && Boolean.TRUE.equals(account.getActive())) {
+                    if (Boolean.TRUE.equals(user.getActivo())) {
 
-                    var authorities = List.of(
-                            new SimpleGrantedAuthority(
-                                    "ROLE_" + account.getRole().name()
-                            )
-                    );
+                        String role = user.getRol() == null
+                                ? ""
+                                : user.getRol().toUpperCase();
 
-                    var authentication =
-                            new UsernamePasswordAuthenticationToken(
-                                    account.getId().toString(),
-                                    null,
-                                    authorities
-                            );
+                        UsernamePasswordAuthenticationToken authentication =
+                                new UsernamePasswordAuthenticationToken(
+                                        user,
+                                        null,
+                                        role.isBlank()
+                                                ? List.of()
+                                                : List.of(
+                                                        new SimpleGrantedAuthority(
+                                                                "ROLE_" + role
+                                                        )
+                                                )
+                                );
 
-                    SecurityContextHolder.getContext()
-                            .setAuthentication(authentication);
+                        SecurityContextHolder.getContext()
+                                .setAuthentication(authentication);
+                    }
                 }
+
+            } catch (JwtException | IllegalArgumentException ex) {
+                SecurityContextHolder.clearContext();
             }
         }
 
